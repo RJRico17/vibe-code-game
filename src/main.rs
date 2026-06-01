@@ -32,10 +32,10 @@ impl ControlInput {
 
     fn display(self) -> &'static str {
         match self {
-            ControlInput::W => "W",
-            ControlInput::A => "A",
-            ControlInput::S => "S",
-            ControlInput::D => "D",
+            ControlInput::W => "↑",
+            ControlInput::A => "←",
+            ControlInput::S => "↓",
+            ControlInput::D => "→",
             ControlInput::Up => "↑",
             ControlInput::Down => "↓",
             ControlInput::Left => "←",
@@ -43,12 +43,18 @@ impl ControlInput {
         }
     }
 
-    fn left_pool() -> [ControlInput; 4] {
-        [ControlInput::W, ControlInput::A, ControlInput::S, ControlInput::D]
+    fn direction_pool() -> [ControlInput; 4] {
+        [ControlInput::Up, ControlInput::Left, ControlInput::Down, ControlInput::Right]
     }
 
-    fn right_pool() -> [ControlInput; 4] {
-        [ControlInput::Up, ControlInput::Down, ControlInput::Left, ControlInput::Right]
+    fn as_left_input(self) -> ControlInput {
+        match self {
+            ControlInput::Up => ControlInput::W,
+            ControlInput::Left => ControlInput::A,
+            ControlInput::Down => ControlInput::S,
+            ControlInput::Right => ControlInput::D,
+            other => other,
+        }
     }
 }
 
@@ -68,8 +74,8 @@ struct RoundState {
     started_at: f32,
     winner: Option<Side>,
     round_ended_at: Option<f32>,
-    left_score: u32,
-    right_score: u32,
+    left_health: u32,
+    right_health: u32,
 }
 
 impl Default for RoundState {
@@ -83,8 +89,8 @@ impl Default for RoundState {
             started_at: 0.0,
             winner: None,
             round_ended_at: None,
-            left_score: 0,
-            right_score: 0,
+            left_health: 100,
+            right_health: 100,
         }
     }
 }
@@ -92,8 +98,9 @@ impl Default for RoundState {
 impl RoundState {
     fn reset_round<R: Rng + ?Sized>(&mut self, now: f32, rng: &mut R) {
         self.round += 1;
-        self.left_target = random_sequence(ControlInput::left_pool(), 4, rng);
-        self.right_target = random_sequence(ControlInput::right_pool(), 4, rng);
+        let shared_prompt = random_sequence(ControlInput::direction_pool(), 4, rng);
+        self.left_target = shared_prompt.iter().copied().map(ControlInput::as_left_input).collect();
+        self.right_target = shared_prompt;
         self.left_progress = 0;
         self.right_progress = 0;
         self.started_at = now;
@@ -115,6 +122,12 @@ struct CenterStatusText;
 struct LeftPromptText;
 
 #[derive(Component)]
+struct LeftHealthText;
+
+#[derive(Component)]
+struct RightHealthText;
+
+#[derive(Component)]
 struct RightPromptText;
 
 #[derive(Component)]
@@ -126,6 +139,9 @@ struct RightProgressText;
 #[derive(Component)]
 struct ScoreText;
 
+#[derive(Component)]
+struct SharedPromptText;
+
 fn random_sequence<R: Rng + ?Sized>(pool: [ControlInput; 4], length: usize, rng: &mut R) -> Vec<ControlInput> {
     let mut sequence = Vec::with_capacity(length);
     for _ in 0..length {
@@ -134,8 +150,22 @@ fn random_sequence<R: Rng + ?Sized>(pool: [ControlInput; 4], length: usize, rng:
     sequence
 }
 
-fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
+fn health_bar(health: u32) -> String {
+    let total_cells = 10;
+    let filled = (health.min(100) * total_cells) / 100;
+    let empty = total_cells - filled;
+    format!("[{}{}]", "█".repeat(filled as usize), "░".repeat(empty as usize))
+}
+
+fn setup(
+    mut commands: Commands,
+    mut round_state: ResMut<RoundState>,
+    mut fonts: ResMut<Assets<Font>>,
+) {
     let mut rng = rand::rng();
+    let font_bytes = std::fs::read("C:\\Windows\\Fonts\\seguisym.ttf").expect("Failed to load Segoe UI Symbol font");
+    let font_handle = fonts
+        .add(Font::try_from_bytes(font_bytes).expect("Failed to parse font bytes"));
     round_state.reset_round(0.0, &mut rng);
 
     commands.spawn(Camera2d);
@@ -162,6 +192,17 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
                     ..default()
                 },
                 TextColor(Color::WHITE),
+            ));
+
+            parent.spawn((
+                Text::new("Prompt: " ),
+                TextFont {
+                    font: font_handle.clone(),
+                    font_size: 32.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.95, 0.75, 0.20)),
+                SharedPromptText,
             ));
 
             parent
@@ -200,22 +241,35 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
                             parent.spawn((
                                 Text::new("Left Fighter"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 28.0,
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
                             ));
                             parent.spawn((
-                                Text::new("Controls: WASD"),
+                                Text::new("Controls: WASD (arrow prompts)"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 24.0,
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
                             ));
                             parent.spawn((
+                                Text::new("Health: 100 "),
+                                TextFont {
+                                    font: font_handle.clone(),
+                                    font_size: 24.0,
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                                LeftHealthText,
+                            ));
+                            parent.spawn((
                                 Text::new("Prompt: \n"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 26.0,
                                     ..default()
                                 },
@@ -225,6 +279,7 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
                             parent.spawn((
                                 Text::new("Progress: \n"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 24.0,
                                     ..default()
                                 },
@@ -254,6 +309,7 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
                             parent.spawn((
                                 Text::new("Right Fighter"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 28.0,
                                     ..default()
                                 },
@@ -262,14 +318,26 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
                             parent.spawn((
                                 Text::new("Controls: Arrow Keys"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 24.0,
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
                             ));
                             parent.spawn((
+                                Text::new("Health: 100 "),
+                                TextFont {
+                                    font: font_handle.clone(),
+                                    font_size: 24.0,
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                                RightHealthText,
+                            ));
+                            parent.spawn((
                                 Text::new("Prompt: \n"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 26.0,
                                     ..default()
                                 },
@@ -279,6 +347,7 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
                             parent.spawn((
                                 Text::new("Progress: \n"),
                                 TextFont {
+                                    font: font_handle.clone(),
                                     font_size: 24.0,
                                     ..default()
                                 },
@@ -289,8 +358,9 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
                 });
 
             parent.spawn((
-                Text::new("Round 1 | Left 0 - Right 0"),
+                Text::new("Round 1 | Left 100 HP - Right 100 HP"),
                 TextFont {
+                    font: font_handle.clone(),
                     font_size: 26.0,
                     ..default()
                 },
@@ -301,6 +371,7 @@ fn setup(mut commands: Commands, mut round_state: ResMut<RoundState>) {
             parent.spawn((
                 Text::new("Watch the prompt, then smash the matching input first!"),
                 TextFont {
+                    font: font_handle.clone(),
                     font_size: 20.0,
                     ..default()
                 },
@@ -318,6 +389,9 @@ fn update_round(
     let now = time.elapsed_secs();
 
     if let Some(round_end_at) = round_state.round_ended_at {
+        if round_state.left_health == 0 || round_state.right_health == 0 {
+            return;
+        }
         if now - round_end_at >= ROUND_RESTART_DELAY {
             let mut rng = rand::rng();
             round_state.reset_round(now, &mut rng);
@@ -331,54 +405,58 @@ fn update_round(
         return;
     }
 
-    if round_state.winner.is_some() {
-        return;
-    }
-
     let left_target = round_state.left_target.clone();
     let right_target = round_state.right_target.clone();
 
-    for input in left_target.iter().copied() {
-        if keyboard.just_pressed(input.key()) && round_state.left_progress < left_target.len() {
-            if round_state.left_target[round_state.left_progress] == input {
-                round_state.left_progress += 1;
-            }
+    let mut left_progress = round_state.left_progress;
+    while left_progress < left_target.len() {
+        let expected = left_target[left_progress].key();
+        if keyboard.just_pressed(expected) {
+            left_progress += 1;
+        } else {
             break;
         }
     }
+    round_state.left_progress = left_progress;
 
-    for input in right_target.iter().copied() {
-        if keyboard.just_pressed(input.key()) && round_state.right_progress < right_target.len() {
-            if round_state.right_target[round_state.right_progress] == input {
-                round_state.right_progress += 1;
-            }
+    let mut right_progress = round_state.right_progress;
+    while right_progress < right_target.len() {
+        let expected = right_target[right_progress].key();
+        if keyboard.just_pressed(expected) {
+            right_progress += 1;
+        } else {
             break;
         }
     }
+    round_state.right_progress = right_progress;
 
     if round_state.left_progress == round_state.left_target.len() && round_state.right_progress == round_state.right_target.len() {
         round_state.winner = None;
         round_state.round_ended_at = Some(now);
     } else if round_state.left_progress == round_state.left_target.len() {
         round_state.winner = Some(Side::Left);
-        round_state.left_score += 1;
+        round_state.right_health = round_state.right_health.saturating_sub(20);
         round_state.round_ended_at = Some(now);
     } else if round_state.right_progress == round_state.right_target.len() {
         round_state.winner = Some(Side::Right);
-        round_state.right_score += 1;
+        round_state.left_health = round_state.left_health.saturating_sub(20);
         round_state.round_ended_at = Some(now);
     }
 }
 
 fn update_ui(
     round_state: Res<RoundState>,
-    mut text_queries: ParamSet<(
-        Query<&mut Text, (With<LeftPromptText>, Without<RightPromptText>)>,
-        Query<&mut Text, (With<RightPromptText>, Without<LeftPromptText>)>,
-        Query<&mut Text, (With<LeftProgressText>, Without<RightProgressText>)>,
-        Query<&mut Text, (With<RightProgressText>, Without<LeftProgressText>)>,
-        Query<&mut Text, With<CenterStatusText>>,
-        Query<&mut Text, With<ScoreText>>,
+    mut text_query: Query<(
+        &mut Text,
+        Option<&LeftPromptText>,
+        Option<&RightPromptText>,
+        Option<&LeftProgressText>,
+        Option<&LeftHealthText>,
+        Option<&RightProgressText>,
+        Option<&RightHealthText>,
+        Option<&SharedPromptText>,
+        Option<&CenterStatusText>,
+        Option<&ScoreText>,
     )>,
 ) {
     let left_target = round_state.left_target.iter().map(|input| input.display()).collect::<Vec<_>>().join(" → ");
@@ -395,61 +473,69 @@ fn update_ui(
         .collect::<Vec<_>>()
         .join(" → ");
 
+    for (
+        mut text,
+        left_prompt,
+        right_prompt,
+        left_progress,
+        left_health,
+        right_progress,
+        right_health,
+        shared_prompt,
+        center_status,
+        score_text,
+    ) in text_query.iter_mut()
     {
-        let mut left_prompt = text_queries.p0();
-        let mut text = left_prompt.single_mut();
-        text.0 = format!("Prompt:\n{}", left_target);
-    }
-
-    {
-        let mut right_prompt = text_queries.p1();
-        let mut text = right_prompt.single_mut();
-        text.0 = format!("Prompt:\n{}", right_target);
-    }
-
-    {
-        let mut left_progress = text_queries.p2();
-        let mut text = left_progress.single_mut();
-        text.0 = format!("Progress:\n{}", left_progress_display);
-    }
-
-    {
-        let mut right_progress = text_queries.p3();
-        let mut text = right_progress.single_mut();
-        text.0 = format!("Progress:\n{}", right_progress_display);
-    }
-
-    {
-        let mut score = text_queries.p5();
-        let mut text = score.single_mut();
-        text.0 = format!(
-            "Round {} | Left {} - Right {}",
-            round_state.round, round_state.left_score, round_state.right_score
-        );
-    }
-
-    {
-        let mut status = text_queries.p4();
-        let mut text = status.single_mut();
-        match round_state.winner {
-            Some(Side::Left) => {
-                text.0 = format!(
-                    "Left Fighter wins the round! Left {} - Right {}",
-                    round_state.left_score, round_state.right_score
-                );
-            }
-            Some(Side::Right) => {
-                text.0 = format!(
-                    "Right Fighter wins the round! Left {} - Right {}",
-                    round_state.left_score, round_state.right_score
-                );
-            }
-            None => {
-                text.0 = format!(
+        if left_prompt.is_some() {
+            text.0 = format!("Prompt:\n{}", left_target);
+        } else if right_prompt.is_some() {
+            text.0 = format!("Prompt:\n{}", right_target);
+        } else if left_progress.is_some() {
+            text.0 = format!("Progress:\n{}", left_progress_display);
+        } else if right_progress.is_some() {
+            text.0 = format!("Progress:\n{}", right_progress_display);
+        } else if left_health.is_some() {
+            text.0 = format!(
+                "Health: {} {}",
+                round_state.left_health,
+                health_bar(round_state.left_health)
+            );
+        } else if right_health.is_some() {
+            text.0 = format!(
+                "Health: {} {}",
+                round_state.right_health,
+                health_bar(round_state.right_health)
+            );
+        } else if shared_prompt.is_some() {
+            text.0 = format!("Prompt: {}", right_target);
+        } else if score_text.is_some() {
+            text.0 = format!(
+                "Round {} | Left {} HP - Right {} HP",
+                round_state.round, round_state.left_health, round_state.right_health
+            );
+        } else if center_status.is_some() {
+            text.0 = match round_state.winner {
+                Some(Side::Left) if round_state.right_health == 0 => format!(
+                    "Left knocks out Right! Left wins with {} HP remaining.",
+                    round_state.left_health
+                ),
+                Some(Side::Right) if round_state.left_health == 0 => format!(
+                    "Right knocks out Left! Right wins with {} HP remaining.",
+                    round_state.right_health
+                ),
+                Some(Side::Left) => format!(
+                    "Left hits Right for 20 damage! Right is at {} HP.",
+                    round_state.right_health
+                ),
+                Some(Side::Right) => format!(
+                    "Right hits Left for 20 damage! Left is at {} HP.",
+                    round_state.left_health
+                ),
+                None => format!(
                     "Round {}: match the displayed input as fast as you can!",
                     round_state.round
-                );
-            }
+                ),
+            };
         }
     }
 }
